@@ -88,7 +88,7 @@ export function createDshApiRouter(ctx: Context, config: DshApiOptions): HttpRou
   registerWorkspaceRoutes(ctx, router)
   registerSessionRoutes(ctx, router, config)
   registerModelRoutes(ctx, router)
-  registerStreamingRoutes(ctx, router)
+  registerStreamingRoutes(ctx, router, config)
   registerFileRoutes(ctx, router, config)
   registerSkillRoutes(ctx, router, config)
   registerUserQuestionBridge(ctx, router)

@@ -5,11 +5,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { voiceSessionLocation } from './voice-workspace.js'
 import { initSseStream, sendJson } from './router.js'
 import { askSessionStorage } from './user-questions.js'
-import type { OpenAiChatCompletionRequest, SessionPromptInput } from './types.js'
+import type { OpenAiChatCompletionRequest, SessionPromptInput, WebServiceConfig } from './types.js'
 
-export function registerStreamingRoutes(ctx: Context, router: any): void {
+export function registerStreamingRoutes(ctx: Context, router: any, config: WebServiceConfig): void {
   // 1. 同步非流式对话：POST /sessions/:id/prompt
   router.post('/sessions/:id/prompt', async (req: IncomingMessage, res: ServerResponse, params: Record<string, string>, _query: any, body: SessionPromptInput) => {
     const sessionId = params.id
@@ -284,7 +285,7 @@ export function registerStreamingRoutes(ctx: Context, router: any): void {
         if (sessionController?.create) {
           await sessionController.create({
             sessionId,
-            cwd: process.cwd(),
+            ...await voiceSessionLocation(ctx, config),
           })
         }
       }
