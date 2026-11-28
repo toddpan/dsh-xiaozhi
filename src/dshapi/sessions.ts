@@ -618,6 +618,15 @@ export function registerSessionRoutes(ctx: Context, router: any, config: WebServ
 
       // 读取 events
       let events: any[] = []
+      const readPage = sessionController?.events ?? sessionController?.page
+      if (typeof readPage === 'function') {
+        const page = await readPage.call(sessionController, {
+          address: { kind: 'session', sessionId },
+          maxMessages,
+          beforeSeq,
+        }, AbortSignal.timeout(5_000))
+        events = (page?.records ?? []).map((record: { event: unknown }) => record.event)
+      }
       if (sessionController && typeof sessionController.inspect === 'function') {
         try {
           const inspected = await sessionController.inspect(sessionId, new AbortController().signal)

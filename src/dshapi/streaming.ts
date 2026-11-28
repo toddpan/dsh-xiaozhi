@@ -406,7 +406,12 @@ export function registerStreamingRoutes(ctx: Context, router: any): void {
       }
 
       // 非流式：执行并等待结果
-      const result = await askSessionStorage.run({ sessionId }, () => executePromptAndWait(ctx, sessionId, { prompt: promptText }))
+      const voiceWaitMs = typeof body.voiceWaitMs === 'number' ? Math.max(0, Math.min(body.voiceWaitMs, 4000)) : undefined
+      const result = await askSessionStorage.run({ sessionId }, () => executePromptAndWait(ctx, sessionId, { prompt: promptText, timeoutMs: voiceWaitMs }))
+      if (result.pending && voiceWaitMs !== undefined) {
+        sendJson(res, 202, { ok: true, data: { pending: true, sessionId } })
+        return
+      }
       // 透传模型真实选择（会话 request/header 的 provider/model），而不是占位字符串。
       const realModel = (await readSessionModel(ctx, sessionId)) || body.model || 'dsh-model'
       // 映射 harness 的 token 账本到 OpenAI 兼容 usage 字段；prompt_tokens 含缓存命中(PromptCache读)。
@@ -495,7 +500,7 @@ async function executePromptAndWait(
   ctx: Context,
   sessionId: string,
   input: SessionPromptInput,
-): Promise<{ content: string; reasoning?: string; toolCalls: any[]; usage?: Record<string, number> }> {
+): Promise<{ content: string; reasoning?: string; toolCalls: any[]; usage?: Record<string, number>; pending?: boolean }> {
   return new Promise(async (resolve, reject) => {
     let content = ''
     let reasoning = ''
@@ -503,12 +508,7 @@ async function executePromptAndWait(
     let usage: Record<string, number> | undefined
     let completed = false
 
-    const timeout = setTimeout(() => {
-      cleanup()
-      if (!completed) {
-        resolve({ content, reasoning, toolCalls, usage })
-      }
-    }, input.timeoutMs || 180000)
+    let timeout: ReturnType<typeof setTimeout> | undefined
 
     const unsubscribe = ctx.on('session/event', (session: any, event: any) => {
       if (String(session.id) !== sessionId) return
@@ -542,6 +542,10 @@ async function executePromptAndWait(
       } else if (event.type === 'turn/end') {
         completed = true
         cleanup()
+        if (event.data?.reason?.kind === 'error') {
+          reject(new Error(event.data.reason.error?.message || 'Harness 执行失败'))
+          return
+        }
         resolve({
           content: content.trim(),
           reasoning: reasoning || undefined,
@@ -562,6 +566,12 @@ async function executePromptAndWait(
 
     try {
       await submitPromptToSession(ctx, sessionId, input)
+      if (!completed) {
+        timeout = setTimeout(() => {
+          cleanup()
+          resolve({ content, reasoning, toolCalls, usage, pending: true })
+        }, input.timeoutMs ?? 180000)
+      }
     } catch (err) {
       cleanup()
       reject(err)

@@ -1,5 +1,7 @@
 # 安装与验证 / Install and verify
 
+本分支已在 DeepSeek Harness `0.2.2-rc.5` 的 Web profile 上验证。通过小智调用 `dsh_chat` 或 `dsh_say` 时，桥接最多等待约 4 秒的模型回复。任务已提交但仍在运行时，克劳德会收到会话编号，可用 `dsh_session_progress` 和 `dsh_session_history` 查看结果。`dsh_say` 可传 `wait=false`，在提交后立即返回。
+
 本文件只讲「怎么装、怎么确认真的能用、出问题怎么查」。设计说明见 [README.zh.md](./README.zh.md)。
 
 This file covers installing, confirming it actually works, and diagnosing failures.

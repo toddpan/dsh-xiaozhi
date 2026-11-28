@@ -51,7 +51,7 @@ import { connectWebSocket, type WsConnection } from './ws.js'
 
 export const name = 'dsh-xiaozhi'
 /** The plugin always needs the browser HTTP carrier: admin API + bundled REST layer. */
-export const inject = ['webServer']
+export const inject = ['webServer', 'sessionController']
 export const Config: z<XiaozhiConfig> = ConfigShape
 
 export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {

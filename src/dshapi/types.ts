@@ -133,6 +133,7 @@ export interface OpenAiChatMessage {
 }
 
 export interface OpenAiChatCompletionRequest {
+  voiceWaitMs?: number
   model?: string
   messages: OpenAiChatMessage[]
   stream?: boolean
