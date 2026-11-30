@@ -19,6 +19,7 @@ import {
   readOverrides,
   redactConfig,
   resolveConfig,
+  resolveHomeDir,
   resolveSettingsFile,
   writeOverrides,
   type Config as XiaozhiConfig,
@@ -48,6 +49,8 @@ import { createAdminRouter } from './admin.js'
 import { ADMIN_BASE } from './shared.js'
 import { RingLog } from './log.js'
 import { connectWebSocket, type WsConnection } from './ws.js'
+import { VoiceActivity, voiceContext } from './activity.js'
+import { toolCallResult, type McpToolDefinition } from './protocol.js'
 
 export const name = 'dsh-xiaozhi'
 /** The plugin always needs the browser HTTP carrier: admin API + bundled REST layer. */
@@ -62,6 +65,20 @@ export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {
     } catch {
       /* ignore */
     }
+  })
+  type DiscoveryRegistry = { get(name: string): { execute(args: Record<string, never>, exec: { signal: AbortSignal }): Promise<unknown> } | undefined }
+  let remoteTools: DiscoveryRegistry | undefined
+  ctx.inject(['tools'], child => {
+    remoteTools = child.get('tools') as DiscoveryRegistry
+    child.effect(() => () => { remoteTools = undefined }, 'xiaozhi Remote tools')
+  })
+  const activity = new VoiceActivity(resolveHomeDir(rowConfig), async signal => {
+    const discovery = remoteTools?.get('remote_list_hosts')
+    if (!discovery) throw new Error('Remote device discovery is unavailable')
+    return discovery.execute({}, { signal })
+  }, message => log.push(message))
+  ctx.on('session/event', (session: { id: unknown }, event: Parameters<VoiceActivity['observe']>[1]) => {
+    activity.observe(String(session.id), event)
   })
 
   let runtime: Runtime | undefined
@@ -126,10 +143,35 @@ export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {
     dshConfig.systemStatus = () => capabilities.systemStatus()
 
     // ---- transport ------------------------------------------------------
-    const createSession = (connection: WsConnection): McpSession =>
+    const voiceTools: McpToolDefinition[] = [
+      {
+        name: 'dsh_computers',
+        description: '查询本机和已配对的远程电脑是否在线。可传电脑名或语音别名。名称有歧义时请用户选择，不要猜。',
+        inputSchema: { type: 'object', properties: { name: { type: 'string', description: '可选电脑名或别名' } } },
+      },
+      {
+        name: 'dsh_recent_voice_tasks',
+        description: '查询此小智最近提交到本机 Harness 的任务状态和会话编号。用户问「刚才的任务怎么样了」时优先用。',
+        inputSchema: { type: 'object', properties: {} },
+      },
+    ]
+    const exposedVoiceTools = () => resolved.disabledGroups.includes('system') ? [] : voiceTools
+    const listedTools = () => [...runner.list(), ...exposedVoiceTools().map(tool => ({
+      ...tool, write: false, groups: ['system'], capabilities: [],
+    }))]
+    const createSession = (connection: WsConnection, sourceId = 'server', source = '小智'): McpSession =>
       new McpSession(connection, {
-        tools: () => runner.definitions(),
-        callTool: (toolName, args) => runner.call(toolName, args),
+        tools: () => [...runner.definitions(), ...exposedVoiceTools()],
+        callTool: async (toolName, args) => {
+          if (exposedVoiceTools().some(tool => tool.name === toolName)) {
+            if (toolName === 'dsh_recent_voice_tasks') return toolCallResult(activity.recent(5, sourceId))
+            const name = typeof args.name === 'string' ? args.name.slice(0, 120) : ''
+            const result = await activity.computers(true, name)
+            return toolCallResult({ ...result, computers: result.computers.slice(0, 15) })
+          }
+          const label = typeof args.id === 'string' ? args.id.slice(0, 100) : undefined
+          return voiceContext.run({ activity, tool: toolName, source, sourceId, label }, () => runner.call(toolName, args))
+        },
         serverName: () => resolved.serverName,
         serverVersion: pluginVersion(),
         sendInitializedNotification: () => resolved.sendInitializedNotification,
@@ -164,7 +206,7 @@ export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {
           headers: () => ({ ...resolved.endpointHeaders, ...(live()?.headers ?? device.headers ?? {}) }),
           describe: { id: device.id, name: device.name },
           status: deviceStatus,
-          createSession: (connection: WsConnection) => createSession(connection),
+          createSession: (connection: WsConnection) => createSession(connection, device.id, device.name || '小智'),
           log: message => log.push(`[${device.name || device.id}] ${message}`),
         })
         return { id: device.id, name: device.name ?? '', status: deviceStatus, transport: deviceTransport }
@@ -194,10 +236,13 @@ export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {
     // (including the ones following a save-triggered restart) reads the live
     // runtime, not the closure that happened to handle the request.
     liveStatus = () =>
-      adminStatus(endpointDevices, serverTransport, status, resolved, runner, capabilities, apiBase, adminBase, rowConfig, log)
+      adminStatus(endpointDevices, serverTransport, status, resolved, runner, capabilities, apiBase, adminBase, rowConfig, log, listedTools())
 
     const adminRouter = createAdminRouter({
       status: () => requireLiveStatus(),
+      computers: () => activity.computers(),
+      setComputerAlias: (id, alias) => activity.setAlias(id, alias),
+      recentTasks: () => activity.recent(),
       patchConfig: async patch => {
         // Device rows arrive with masked URLs/headers from the settings page;
         // resolve them against the stored config before anything is written.
@@ -222,8 +267,8 @@ export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {
       },
       tools: () => ({
         mode: runner.mode,
-        count: runner.list().length,
-        tools: runner.list(),
+        count: listedTools().length,
+        tools: listedTools(),
         coveredCapabilities: [...new Set(runner.list().flatMap(tool => tool.capabilities))].sort(),
         totalCapabilities: CAPABILITIES.length,
       }),
@@ -440,8 +485,8 @@ async function adminStatus(
   adminBase: string,
   rowConfig: XiaozhiConfig,
   log: RingLog,
+  tools: { name: string }[],
 ): Promise<unknown> {
-  const tools = runner.list()
   return {
     plugin: { name: 'dsh-xiaozhi', version: pluginVersion() },
     settingsFile: resolveSettingsFile(rowConfig),

@@ -5,6 +5,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { recordVoiceSubmission } from '../activity.js'
 import { voiceSessionLocation } from './voice-workspace.js'
 import { initSseStream, sendJson } from './router.js'
 import { askSessionStorage } from './user-questions.js'
@@ -450,7 +451,9 @@ export function registerStreamingRoutes(ctx: Context, router: any, config: WebSe
 }
 
 /** 提交 Prompt 到 Session 执行 */
-async function submitPromptToSession(ctx: Context, sessionId: string, input: SessionPromptInput): Promise<void> {
+async function submitPromptToSession(
+  ctx: Context, sessionId: string, input: SessionPromptInput, messageId = `msg-${randomUUID()}`,
+): Promise<void> {
   const sessionController = ctx.get('sessionController') as any
   let resolvedAgent: any = undefined
 
@@ -481,18 +484,24 @@ async function submitPromptToSession(ctx: Context, sessionId: string, input: Ses
   }
 
   const message = {
-    id: `msg-${randomUUID()}`,
+    id: messageId,
     role: 'user',
     source: { kind: 'user' },
     content: contentBlocks,
   }
 
-  if (input.mode === 'steer' && typeof resolvedAgent.steer === 'function') {
-    resolvedAgent.steer(message)
-  } else if (typeof resolvedAgent.followup === 'function') {
-    resolvedAgent.followup(message)
-  } else {
-    throw new Error(`Agent for session '${sessionId}' does not support followup`)
+  const rejectVoiceSubmission = recordVoiceSubmission(sessionId, message.id)
+  try {
+    if (input.mode === 'steer' && typeof resolvedAgent.steer === 'function') {
+      await resolvedAgent.steer(message)
+    } else if (typeof resolvedAgent.followup === 'function') {
+      await resolvedAgent.followup(message)
+    } else {
+      throw new Error(`Agent for session '${sessionId}' does not support followup`)
+    }
+  } catch (error) {
+    rejectVoiceSubmission?.()
+    throw error
   }
 }
 
@@ -508,11 +517,15 @@ async function executePromptAndWait(
     const toolCalls: any[] = []
     let usage: Record<string, number> | undefined
     let completed = false
+    const messageId = `msg-${randomUUID()}`
+    let ownsTurn = false
 
     let timeout: ReturnType<typeof setTimeout> | undefined
 
     const unsubscribe = ctx.on('session/event', (session: any, event: any) => {
       if (String(session.id) !== sessionId) return
+      if (event.type === 'user/message' && event.data?.id === messageId) ownsTurn = true
+      if (!ownsTurn) return
 
       if (event.type === 'assistant/chunk') {
         const chunk = event.data?.chunk
@@ -566,7 +579,7 @@ async function executePromptAndWait(
     }
 
     try {
-      await submitPromptToSession(ctx, sessionId, input)
+      await submitPromptToSession(ctx, sessionId, input, messageId)
       if (!completed) {
         timeout = setTimeout(() => {
           cleanup()

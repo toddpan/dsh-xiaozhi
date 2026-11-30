@@ -5,12 +5,12 @@
  * only dependency it may take, and styling uses only `--dsw-alias-*` theme
  * tokens so the page follows light/dark without any theme detection here.
  *
- * It registers one entry in the `settings.section` slot. The Host half serves
+ * It registers the Xiaozhi page in the Plugins tabs and Settings navigation. The Host half serves
  * the API it calls at a **fixed** path; see `ADMIN_BASE` below.
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-xiaozhi',
+  id: 'xiaozhi-dsh',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -46,6 +46,26 @@ const CONNECTION_TONES = {
       'tab.tools': '工具清单',
       'tab.caps': '能力清单',
       'tab.logs': '日志',
+      'tab.computers': '电脑',
+      'tab.tasks': '最近语音任务',
+      'activity.save': '保存别名',
+      'activity.alias': '语音别名',
+      'activity.aliasHint': '比如「笔记本」或「主机」。小智可以用这个名字查询设备状态。',
+      'activity.local': '本机',
+      'activity.remote': '远程',
+      'activity.online': '在线',
+      'activity.offline': '离线',
+      'activity.unknown': '状态未知',
+      'activity.discoveryError': '暂时查不到远程状态。请检查 Remote 是否已登录，再刷新。',
+      'activity.empty': '暂无语音任务。让小智提交一条 Harness 任务后，就能在这里看到状态。',
+      'activity.open': '打开会话',
+      'activity.submitted': '已提交',
+      'activity.running': '执行中',
+      'activity.waiting': '等待确认或回答',
+      'activity.completed': '已完成',
+      'activity.failed': '失败',
+      'activity.interrupted': '已中断',
+      'activity.saved': '别名已保存',
       refresh: '刷新',
       save: '保存并重载',
       saving: '保存中…',
@@ -201,6 +221,26 @@ const CONNECTION_TONES = {
       'tab.tools': 'Tools',
       'tab.caps': 'Capabilities',
       'tab.logs': 'Logs',
+      'tab.computers': 'Computers',
+      'tab.tasks': 'Recent voice tasks',
+      'activity.save': 'Save alias',
+      'activity.alias': 'Voice alias',
+      'activity.aliasHint': 'For example, “Laptop” or “Home PC”. Xiaozhi can use this name to check device status.',
+      'activity.local': 'This computer',
+      'activity.remote': 'Remote',
+      'activity.online': 'Online',
+      'activity.offline': 'Offline',
+      'activity.unknown': 'Status unknown',
+      'activity.discoveryError': 'Remote status is unavailable. Check your Remote sign-in and refresh.',
+      'activity.empty': 'No voice tasks yet. Ask Xiaozhi to submit a Harness task to see its status here.',
+      'activity.open': 'Open session',
+      'activity.submitted': 'Submitted',
+      'activity.running': 'Running',
+      'activity.waiting': 'Waiting for approval or an answer',
+      'activity.completed': 'Completed',
+      'activity.failed': 'Failed',
+      'activity.interrupted': 'Interrupted',
+      'activity.saved': 'Alias saved',
       refresh: 'Refresh',
       save: 'Save and reload',
       saving: 'Saving…',
@@ -853,8 +893,9 @@ const CONNECTION_TONES = {
           { style: S.field },
           h('span', { style: S.label }, t('connect.device.url')),
           h('input', {
-            type: 'text', style: Object.assign({}, S.input, S.mono), value: row.url,
-            placeholder: t('connect.device.urlPlaceholder'),
+            type: 'password', style: Object.assign({}, S.input, S.mono), value: row.url,
+            'aria-label': t('connect.device.url'),
+            placeholder: t('connect.device.urlPlaceholder'), autoComplete: 'off',
             onChange: event => setValue('url', event.target.value), spellCheck: false,
           }),
         ),
@@ -1231,10 +1272,92 @@ const CONNECTION_TONES = {
       )
     }
 
+    function ActivityPanel({ t, tab, openSession }) {
+      const computers = tab === 'computers'
+      const [data, setData] = React.useState(null)
+      const [drafts, setDrafts] = React.useState({})
+      const [feedback, setFeedback] = React.useState(null)
+      const [saving, setSaving] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+      const flight = React.useRef(false)
+      const load = React.useCallback(async () => {
+        if (flight.current) return
+        flight.current = true
+        setBusy(true)
+        try {
+          setData(await (computers ? request('/computers') : request('/recent-tasks')))
+        } catch (error) {
+          setFeedback({ bad: true, text: error.message })
+        } finally {
+          flight.current = false
+          setBusy(false)
+        }
+      }, [computers])
+      React.useEffect(() => {
+        load()
+        if (computers) return undefined
+        const timer = setInterval(() => { if (!document.hidden) load() }, 3000)
+        return () => clearInterval(timer)
+      }, [computers, load])
+
+      async function saveAlias(row, alias) {
+        setSaving(row.id)
+        setFeedback(null)
+        try {
+          setData(await request('/computers/alias', { method: 'PATCH', body: { id: row.id, alias } }))
+          setDrafts(current => {
+            const next = { ...current }
+            delete next[row.id]
+            return next
+          })
+          setFeedback({ text: t('activity.saved') })
+        } catch (error) {
+          setFeedback({ bad: true, text: error.message })
+        } finally { setSaving('') }
+      }
+
+      const rows = (computers ? data?.computers : data) || []
+      return h('div', { style: S.card },
+        h('div', { style: S.actions },
+          h('h3', { style: S.h2 }, t(computers ? 'tab.computers' : 'tab.tasks')),
+          h('button', { type: 'button', style: S.button, disabled: busy || !!saving, onClick: load }, t('refresh'))),
+        computers ? h('p', { style: S.hint }, t('activity.aliasHint')) : null,
+        computers && data?.discovery === 'unavailable' ? h(Notice, { text: t('activity.discoveryError') }) : null,
+        feedback ? h(Notice, feedback) : null,
+        data === null && !feedback ? h(Notice, { text: t('loading') }) : null,
+        !computers && data && rows.length === 0 ? h(Notice, { text: t('activity.empty') }) : null,
+        ...rows.map(row => {
+          const alias = drafts[row.id] ?? row.alias ?? ''
+          return h('div', { key: row.id, style: { ...S.card, marginTop: '8px' } },
+            h('div', { style: S.actions },
+              h('strong', null, computers ? row.name : row.label || row.tool),
+              h('span', null, t('activity.' + row.status))),
+            computers ? h('form', {
+              style: S.actions,
+              onSubmit: event => { event.preventDefault(); if (!busy && !saving) saveAlias(row, alias) },
+            },
+            h('span', null, t('activity.' + row.kind)),
+            h('input', {
+              style: S.input, value: alias, maxLength: 40, disabled: !!saving,
+              'aria-label': t('activity.alias') + ' · ' + row.name, placeholder: t('activity.alias'),
+              onChange: event => setDrafts(current => ({ ...current, [row.id]: event.target.value })),
+            }),
+            h('button', { type: 'submit', style: S.button, disabled: busy || !!saving || alias === row.alias }, t('activity.save')))
+              : h(React.Fragment, null,
+                h('div', { style: S.hint }, [row.computer, row.source, new Date(row.updatedAt).toLocaleString()].join(' · ')),
+                h('div', { style: S.actions },
+                  h('code', { style: S.mono }, row.sessionId),
+                  openSession && row.sessionId ? h('button', {
+                    type: 'button', style: S.button, onClick: () => openSession(row.sessionId),
+                  }, t('activity.open')) : null)))
+        }),
+      )
+    }
+
     /** Root section: owns the fetch state, the draft, and the active tab. */
     function Section(props) {
       const t = props.t
-      const [tab, setTab] = React.useState('status')
+      const [tab, setTab] = React.useState(props.initialTab || 'status')
       const [status, setStatus] = React.useState(null)
       const [tools, setTools] = React.useState(null)
       const [capabilities, setCapabilities] = React.useState(null)
@@ -1414,6 +1537,8 @@ const CONNECTION_TONES = {
       const tabs = [
         ['status', t('tab.status')],
         ['connect', t('tab.connect')],
+        ['computers', t('tab.computers')],
+        ['tasks', t('tab.tasks')],
         ['tools', t('tab.tools')],
         ['caps', t('tab.caps')],
         ['logs', t('tab.logs')],
@@ -1425,6 +1550,8 @@ const CONNECTION_TONES = {
           t, status, draft, dirty, busy, onChange, onSave, onReset, testResult,
           onDeviceReconnect, onDeviceTest,
         })
+      } else if (tab === 'computers' || tab === 'tasks') {
+        body = h(ActivityPanel, { key: tab, t, tab, openSession: props.openSession })
       } else if (tab === 'tools') {
         body = h(ToolsTab, { t, tools, capabilities })
       } else if (tab === 'caps') {
@@ -1468,6 +1595,12 @@ const CONNECTION_TONES = {
 
     function apply(ctx) {
       const t = ctx.locale.bind(NS)
+      let workspaceUi
+      ctx.inject?.(['uiWorkspace'], child => {
+        workspaceUi = child.get('uiWorkspace')
+        child.effect(() => () => { workspaceUi = undefined }, 'dsh-xiaozhi: workspace navigation')
+      })
+      const openSession = id => workspaceUi?.openSession(id)
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-xiaozhi: locale dictionaries')
       ctx.effect(
         () =>
@@ -1481,11 +1614,28 @@ const CONNECTION_TONES = {
                 label: () => t('nav'),
               },
               function BoundSection(otherProps) {
-                return h(Section, Object.assign({}, otherProps, { t }))
+                return h(Section, Object.assign({}, otherProps, { t, openSession }))
               },
             ),
           ),
         'dsh-xiaozhi: settings section',
+      )
+      ctx.effect(
+        () =>
+          ctx.slots.inject('plugins.tab', () =>
+            ctx.slots.register(
+              {
+                name: 'plugins.tab',
+                id: 'dsh-xiaozhi',
+                order: 30,
+                label: () => t('nav'),
+              },
+              function XiaozhiPluginTab() {
+                return h(Section, { t, openSession, initialTab: 'connect' })
+              },
+            ),
+          ),
+        'dsh-xiaozhi: plugins tab',
       )
     }
 

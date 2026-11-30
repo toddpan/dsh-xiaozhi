@@ -38,6 +38,9 @@ const ROUTES = [
   ['GET', '/tools'],
   ['GET', '/capabilities'],
   ['GET', '/logs'],
+  ['GET', '/computers'],
+  ['PATCH', '/computers/alias'],
+  ['GET', '/recent-tasks'],
   ['POST', '/reconnect'],
   ['POST', '/test'],
 ]
@@ -54,6 +57,9 @@ function makeDeps(overrides = {}) {
     tools: () => ({ count: 3, tools: [] }),
     capabilities: () => ({ total: 35 }),
     logs: () => ['a log line'],
+    computers: async () => ({ computers: [], discovery: 'ok' }),
+    setComputerAlias: async () => ({ computers: [], discovery: 'ok' }),
+    recentTasks: () => [],
     reconnect: async () => ({ reconnected: true }),
     test: async () => ({ ok: true, message: 'handshake completed' }),
     log: message => calls.logged.push(message),
@@ -142,7 +148,8 @@ test('every admin route answers with the ok/data envelope', async () => {
       method,
       path: route,
       headers: csrf,
-      body: method === 'PATCH' ? { serverName: 'DSH-test' } : method === 'POST' ? {} : undefined,
+      body: route === '/computers/alias' ? { id: 'local', alias: 'Laptop' }
+        : method === 'PATCH' ? { serverName: 'DSH-test' } : method === 'POST' ? {} : undefined,
     })
     assert.equal(response.status, 200, `${method} ${route} should be 200`)
     assert.equal(response.json.ok, true, `${method} ${route} should report ok`)
