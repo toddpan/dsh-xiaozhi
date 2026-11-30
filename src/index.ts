@@ -49,7 +49,8 @@ import { createAdminRouter } from './admin.js'
 import { ADMIN_BASE } from './shared.js'
 import { RingLog } from './log.js'
 import { connectWebSocket, type WsConnection } from './ws.js'
-import { VoiceActivity, voiceContext } from './activity.js'
+import { VOICE_CHAT_TOOL, VoiceActivity, voiceContext } from './activity.js'
+import { VoiceChat } from './voice-chat.js'
 import { toolCallResult, type McpToolDefinition } from './protocol.js'
 
 export const name = 'dsh-xiaozhi'
@@ -77,6 +78,7 @@ export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {
     if (!discovery) throw new Error('Remote device discovery is unavailable')
     return discovery.execute({}, { signal })
   }, message => log.push(message))
+  const sendingVoice = new Set<string>()
   ctx.on('session/event', (session: { id: unknown }, event: Parameters<VoiceActivity['observe']>[1]) => {
     activity.observe(String(session.id), event)
   })
@@ -136,6 +138,17 @@ export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {
       config: () => resolved,
       log: message => log.push(message),
     })
+    const activeVoiceChat = new VoiceChat({
+      activity,
+      create: async title => {
+        const result = await capabilities.run('sessions.create', { title }) as { sessionId?: string }
+        if (!result.sessionId) throw new Error('Harness 没有返回语音会话编号。')
+        return result.sessionId
+      },
+      send: (sessionId, prompt) => capabilities.run('conversation.chat', {
+        sessionId, messages: [{ role: 'user', content: prompt }], voiceWaitMs: 4000,
+      }) as ReturnType<ConstructorParameters<typeof VoiceChat>[0]['send']>,
+    }, sendingVoice)
 
     // `GET /system/status` and the `dsh_status` tool must never disagree, so the
     // route serves the capability's payload. Assigned here because the runtime
@@ -154,8 +167,17 @@ export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {
         description: '查询此小智最近提交到本机 Harness 的任务状态和会话编号。用户问「刚才的任务怎么样了」时优先用。',
         inputSchema: { type: 'object', properties: {} },
       },
+      {
+        name: VOICE_CHAT_TOOL,
+        description: '和同一个 Harness 语音会话持续聊天。用 say 发送用户这句话，保持上下文；说「读上一条回复」或上次提示还在处理时，用 last 读简短回复。直接播报工具文字，不要扩写。',
+        inputSchema: { type: 'object', properties: {
+          action: { type: 'string', enum: ['say', 'last'], description: 'say 继续聊天，last 查询上一句回复' },
+          message: { type: 'string', description: 'say 时用户要说的话；last 时省略' },
+        }, required: ['action'] },
+      },
     ]
-    const exposedVoiceTools = () => resolved.disabledGroups.includes('system') ? [] : voiceTools
+    const exposedVoiceTools = () => resolved.disabledGroups.includes('system') ? [] : voiceTools.filter(tool =>
+      tool.name !== VOICE_CHAT_TOOL || !resolved.disabledGroups.includes('conversation'))
     const listedTools = () => [...runner.list(), ...exposedVoiceTools().map(tool => ({
       ...tool, write: false, groups: ['system'], capabilities: [],
     }))]
@@ -164,6 +186,19 @@ export function apply(ctx: Context, rowConfig: XiaozhiConfig): void {
         tools: () => [...runner.definitions(), ...exposedVoiceTools()],
         callTool: async (toolName, args) => {
           if (exposedVoiceTools().some(tool => tool.name === toolName)) {
+            if (toolName === VOICE_CHAT_TOOL) {
+              if (args.action === 'last') return toolCallResult(activeVoiceChat.last(sourceId))
+              if (args.action !== 'say') return toolCallResult('请选择继续聊天或读取上一句回复。', true)
+              if (!resolved.allowWriteTools) return toolCallResult('当前只允许查询上一句回复。', true)
+              if (typeof args.message !== 'string' || !args.message.trim()) return toolCallResult('请提供要说的话。', true)
+              if (args.message.length > 4000) return toolCallResult('这段话太长，请分几句说。', true)
+              try {
+                return await voiceContext.run({ activity, tool: toolName, source, sourceId, label: '小智对话' },
+                  async () => toolCallResult(await activeVoiceChat.say(sourceId, source, args.message)))
+              } catch {
+                return toolCallResult('这句没发成功，请检查桌面的「小智对话」。', true)
+              }
+            }
             if (toolName === 'dsh_recent_voice_tasks') return toolCallResult(activity.recent(5, sourceId))
             const name = typeof args.name === 'string' ? args.name.slice(0, 120) : ''
             const result = await activity.computers(true, name)

@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { recordVoiceSubmission, VoiceActivity, voiceContext } from '../lib/activity.js'
+import { recordVoiceSubmission, shortVoiceReply, VOICE_CHAT_TOOL, VoiceActivity, voiceContext } from '../lib/activity.js'
+import { VoiceChat } from '../lib/voice-chat.js'
 
 test('an alias follows its device ID through a rename, disconnect and restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'xiaozhi-activity-'))
@@ -60,6 +61,47 @@ test('a queued voice task follows its own turn and remains private to its endpoi
     assert.equal(activity.recent(10, 'a').length, 1)
     const reopened = new VoiceActivity(dir, async () => ({ hosts: [] }), assert.fail)
     assert.equal(reopened.recent(10, 'a')[0].status, 'completed')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('voice chat reuses one isolated session per endpoint and stores only a short last reply', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xiaozhi-chat-'))
+  try {
+    let activity = new VoiceActivity(dir, async () => ({ hosts: [] }), assert.fail)
+    let created = 0
+    const used = []
+    const raw = '**第一句。** 第二句！第三句不播报。'
+    const makeChat = () => new VoiceChat({
+      activity,
+      create: async () => 'session-' + ++created,
+      send: async (sessionId, prompt) => {
+        assert.match(prompt, /最多两句/)
+        const id = 'message-' + used.push(sessionId)
+        recordVoiceSubmission(sessionId, id)
+        return { pending: true }
+      },
+    })
+    let chat = makeChat()
+    const say = sourceId => voiceContext.run({ activity, tool: VOICE_CHAT_TOOL, source: sourceId, sourceId },
+      () => chat.say(sourceId, sourceId, '记住我喜欢听歌'))
+    assert.match(await say('A'), /稍后/)
+    assert.match(await say('A'), /处理/)
+    const emit = (type, data) => activity.observe('session-1', { type, data })
+    emit('turn/start', { turn: 3 })
+    emit('user/message', { id: 'message-1' })
+    emit('assistant/message', { message: { content: [{ type: 'text', text: raw }] } })
+    emit('turn/end', { turn: 3, reason: { kind: 'completed' } })
+    assert.equal(chat.last('A'), '第一句。 第二句！')
+    assert.match(chat.last('B'), /没有回复/)
+    activity = new VoiceActivity(dir, async () => ({ hosts: [] }), assert.fail)
+    chat = makeChat()
+    assert.equal(chat.last('A'), '第一句。 第二句！')
+    await say('A')
+    await say('B')
+    assert.deepEqual(used, ['session-1', 'session-1', 'session-2'])
+    assert.equal(Array.from(shortVoiceReply('🍟'.repeat(150))).length, 90)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

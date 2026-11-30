@@ -16,16 +16,38 @@ type Task = {
   status: TaskState
   createdAt: number
   updatedAt: number
+  reply?: string
   turn?: number
   waits?: string[]
 }
 type Computer = { id: string; name: string; platform?: string }
 type RemoteDiscovery = (signal: AbortSignal) => Promise<unknown>
 type VoiceContext = { activity: VoiceActivity; tool: string; source: string; sourceId: string; label?: string }
-type SessionEvent = { type: string; data?: { id?: string; turn?: number; name?: string; callId?: string; message?: { toolCallId?: string }; reason?: { kind?: string } } }
+type TextBlock = { type?: string; text?: string }
+type SessionEvent = { type: string; data?: {
+  id?: string; turn?: number; name?: string; callId?: string
+  message?: { toolCallId?: string; content?: TextBlock[] }
+  chunk?: TextBlock; reason?: { kind?: string }
+} }
 const active = new Set<TaskState>(['submitted', 'running', 'waiting', 'unknown'])
 const LIMIT = 60
 export const voiceContext = new AsyncLocalStorage<VoiceContext>()
+export const VOICE_CHAT_TOOL = 'dsh_voice_chat'
+
+/** Keep the text suitable for speech even if the model ignores the length instruction. */
+export function shortVoiceReply(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const cleaned = value
+    .replace(/```[^]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^)]*\)/g, '$1')
+    .replace(/https?:\/\/[^\s，。！？]+/g, '')
+    .replace(/^\s*(?:#{1,6}|[-*>])\s+/gm, '')
+    .replace(/[*_`]/g, '')
+    .replace(/\s+/g, ' ').trim()
+  const text = cleaned.split(/(?<=[。！？!?；;])\s*|(?<=\.)\s+/u).slice(0, 2).join(' ').trim()
+  const chars = Array.from(text)
+  return chars.length <= 90 ? text : chars.slice(0, 89).join('').trimEnd() + '…'
+}
 
 export function recordVoiceSubmission(sessionId: string, id: string): (() => void) | undefined {
   const current = voiceContext.getStore()
@@ -38,6 +60,8 @@ export class VoiceActivity {
   private tasks: Task[] = []
   private remote: Computer[] = []
   private aliases: Record<string, string> = Object.create(null)
+  private chatSessions: Record<string, string> = Object.create(null)
+  private chatOutput = new Map<string, string>()
   private turns = new Map<string, number>()
   private query?: Promise<void>
   private discovery: 'unknown' | 'ok' | 'unavailable' = 'unknown'
@@ -52,6 +76,7 @@ export class VoiceActivity {
       })) : []
       this.remote = Array.isArray(stored.remote) ? stored.remote.slice(0, LIMIT) : []
       this.aliases = Object.assign(Object.create(null), stored.aliases)
+      this.chatSessions = Object.assign(Object.create(null), stored.chatSessions)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.log('无法读取语音活动记录')
     }
@@ -91,9 +116,29 @@ export class VoiceActivity {
 
   recent(limit = 20, sourceId?: string) {
     return this.tasks.filter(task => sourceId === undefined || task.sourceId === sourceId)
-      .slice(0, Math.max(1, Math.min(LIMIT, limit))).map(({ turn, waits, sourceId: _sourceId, ...task }) => ({
+      .slice(0, Math.max(1, Math.min(LIMIT, limit))).map(({ turn, waits, sourceId: _sourceId, reply, ...task }) => ({
       ...task, computer: this.aliases.local || hostname(),
     }))
+  }
+
+  voiceSession(sourceId: string): string | undefined {
+    return this.chatSessions[sourceId]
+  }
+
+  bindVoiceSession(sourceId: string, sessionId: string): void {
+    const previous = this.chatSessions[sourceId]
+    this.chatSessions[sourceId] = sessionId
+    try { this.save() } catch (error) {
+      if (previous === undefined) delete this.chatSessions[sourceId]
+      else this.chatSessions[sourceId] = previous
+      throw error
+    }
+  }
+
+  lastVoiceReply(sourceId: string) {
+    const task = this.tasks.find(row => row.sourceId === sourceId && row.tool === VOICE_CHAT_TOOL
+      && row.sessionId === this.voiceSession(sourceId))
+    return task ? { status: task.status, reply: task.reply ?? '' } : undefined
   }
 
   submit(sessionId: string, id: string, current: VoiceContext): void {
@@ -130,9 +175,21 @@ export class VoiceActivity {
       if (event.type === 'turn/end') {
         task.waits = undefined
         const reason = data.reason?.kind
+        if (reason === 'completed' && task.tool === VOICE_CHAT_TOOL) {
+          task.reply = shortVoiceReply(this.chatOutput.get(task.id))
+        }
+        this.chatOutput.delete(task.id)
         this.update(task, reason === 'completed' ? 'completed'
           : reason === 'aborted' || reason === 'interrupted' || reason === 'cancelled' ? 'interrupted' : 'failed')
         continue
+      }
+      if (task.tool === VOICE_CHAT_TOOL) {
+        if (event.type === 'assistant/chunk' && data.chunk?.type === 'text-delta' && typeof data.chunk.text === 'string') {
+          this.chatOutput.set(task.id, (this.chatOutput.get(task.id) ?? '').concat(data.chunk.text).slice(0, 4000))
+        } else if (event.type === 'assistant/message' && Array.isArray(data.message?.content)) {
+          const text = data.message.content.filter(block => block.type === 'text').map(block => block.text).join(' ')
+          if (text) this.chatOutput.set(task.id, text.slice(0, 4000))
+        }
       }
       const waitId = event.type === 'approval/asked' ? 'approval:' + data.id
         : event.type === 'tool/call' && ['ask_user_question', 'ask_user'].includes(data.name ?? '') && data.callId ? 'tool:' + data.callId : undefined
@@ -188,7 +245,8 @@ export class VoiceActivity {
     mkdirSync(this.home, { recursive: true })
     const temporary = this.file + '.' + randomUUID() + '.tmp'
     try {
-      writeFileSync(temporary, JSON.stringify({ tasks: this.tasks, remote: this.remote, aliases: this.aliases }), { mode: 0o600 })
+      writeFileSync(temporary, JSON.stringify({ tasks: this.tasks, remote: this.remote,
+        aliases: this.aliases, chatSessions: this.chatSessions }), { mode: 0o600 })
       renameSync(temporary, this.file)
     } finally { rmSync(temporary, { force: true }) }
   }
