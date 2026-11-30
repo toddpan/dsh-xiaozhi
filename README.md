@@ -1,14 +1,12 @@
 # dsh-xiaozhi · drive DSH by voice with the Xiaozhi assistant
 
-Connects the **Xiaozhi** (小智) voice assistant to **DeepSeek Harness (DSH) Web**: DSH acts as the
+Connects the **Xiaozhi** (小智) voice assistant to **DeepSeek Harness (DSH) Desktop and Web**. DSH acts as the
 **MCP tool provider**, exposing workspaces, sessions, models, settings and files as tools a voice
 assistant can call over JSON-RPC 2.0 on a WebSocket.
 
 **English** · [**中文文档**](./README.zh.md) · [Install & verify](./INSTALL.md) · [Tool reference](./docs/TOOLS.md)
 
-> Connect the Xiaozhi voice assistant to DSH Web: DSH is the MCP tool provider, exposing 35 DSH Web
-> endpoints as 16 voice-friendly tools, with a DSH Web settings page.
-> 把小智（Xiaozhi）语音助手接入 DSH Web：DSH 作为 MCP 工具提供方，把 35 个接口封装成 16 个语音友好工具，自带设置页。
+On Desktop, open **Plugins → Xiaozhi** and enter a Xiaozhi MCP endpoint. Each endpoint can continue in a dedicated conversation via `dsh_voice_chat`, with spoken replies capped at two sentences and 90 characters. The settings page shows computer aliases and recent voice tasks. See [Desktop setup](./INSTALL.md#desktop-安装).
 
 > The pre-implementation design proposals (architecture ADR, v2 review, settings UX walkthrough) are archived in [docs/design/](./docs/design/) with every divergence from the shipped code listed.
 
@@ -255,7 +253,7 @@ bash scripts/build.sh                     # needs a DSH source checkout for tsc 
 node --test --test-timeout=30000 "test/*.test.mjs"
 ```
 
-**127 test cases** across:
+**130 test cases** across:
 
 | File | Covers |
 | --- | --- |

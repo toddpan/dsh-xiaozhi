@@ -5,6 +5,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { voiceSessionLocation } from './voice-workspace.js'
 import { sendJson } from './router.js'
 import { discoverSkills, resolveSkillRoot } from './skill-utils.js'
 import type { WebServiceConfig } from './types.js'
@@ -457,8 +458,7 @@ export function registerSessionRoutes(ctx: Context, router: any, config: WebServ
       if (sessionController && typeof sessionController.create === 'function') {
         const createResult = await sessionController.create({
           sessionId,
-          workspaceId: body.workspaceId,
-          cwd: body.cwd,
+          ...(body.workspaceId ? { workspaceId: body.workspaceId } : body.cwd ? { cwd: body.cwd } : await voiceSessionLocation(ctx, config)),
           agentPreset: body.agentPreset,
         })
         createdSessionId = String(createResult.sessionId)
@@ -618,6 +618,15 @@ export function registerSessionRoutes(ctx: Context, router: any, config: WebServ
 
       // 读取 events
       let events: any[] = []
+      const readPage = sessionController?.events ?? sessionController?.page
+      if (typeof readPage === 'function') {
+        const page = await readPage.call(sessionController, {
+          address: { kind: 'session', sessionId },
+          maxMessages,
+          beforeSeq,
+        }, AbortSignal.timeout(5_000))
+        events = (page?.records ?? []).map((record: { event: unknown }) => record.event)
+      }
       if (sessionController && typeof sessionController.inspect === 'function') {
         try {
           const inspected = await sessionController.inspect(sessionId, new AbortController().signal)

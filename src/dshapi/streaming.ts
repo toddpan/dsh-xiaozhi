@@ -5,11 +5,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { recordVoiceSubmission } from '../activity.js'
+import { voiceSessionLocation } from './voice-workspace.js'
 import { initSseStream, sendJson } from './router.js'
 import { askSessionStorage } from './user-questions.js'
-import type { OpenAiChatCompletionRequest, SessionPromptInput } from './types.js'
+import type { OpenAiChatCompletionRequest, SessionPromptInput, WebServiceConfig } from './types.js'
 
-export function registerStreamingRoutes(ctx: Context, router: any): void {
+export function registerStreamingRoutes(ctx: Context, router: any, config: WebServiceConfig): void {
   // 1. 同步非流式对话：POST /sessions/:id/prompt
   router.post('/sessions/:id/prompt', async (req: IncomingMessage, res: ServerResponse, params: Record<string, string>, _query: any, body: SessionPromptInput) => {
     const sessionId = params.id
@@ -284,7 +286,7 @@ export function registerStreamingRoutes(ctx: Context, router: any): void {
         if (sessionController?.create) {
           await sessionController.create({
             sessionId,
-            cwd: process.cwd(),
+            ...await voiceSessionLocation(ctx, config),
           })
         }
       }
@@ -406,7 +408,12 @@ export function registerStreamingRoutes(ctx: Context, router: any): void {
       }
 
       // 非流式：执行并等待结果
-      const result = await askSessionStorage.run({ sessionId }, () => executePromptAndWait(ctx, sessionId, { prompt: promptText }))
+      const voiceWaitMs = typeof body.voiceWaitMs === 'number' ? Math.max(0, Math.min(body.voiceWaitMs, 4000)) : undefined
+      const result = await askSessionStorage.run({ sessionId }, () => executePromptAndWait(ctx, sessionId, { prompt: promptText, timeoutMs: voiceWaitMs }))
+      if (result.pending && voiceWaitMs !== undefined) {
+        sendJson(res, 202, { ok: true, data: { pending: true, sessionId } })
+        return
+      }
       // 透传模型真实选择（会话 request/header 的 provider/model），而不是占位字符串。
       const realModel = (await readSessionModel(ctx, sessionId)) || body.model || 'dsh-model'
       // 映射 harness 的 token 账本到 OpenAI 兼容 usage 字段；prompt_tokens 含缓存命中(PromptCache读)。
@@ -444,7 +451,9 @@ export function registerStreamingRoutes(ctx: Context, router: any): void {
 }
 
 /** 提交 Prompt 到 Session 执行 */
-async function submitPromptToSession(ctx: Context, sessionId: string, input: SessionPromptInput): Promise<void> {
+async function submitPromptToSession(
+  ctx: Context, sessionId: string, input: SessionPromptInput, messageId = `msg-${randomUUID()}`,
+): Promise<void> {
   const sessionController = ctx.get('sessionController') as any
   let resolvedAgent: any = undefined
 
@@ -475,18 +484,24 @@ async function submitPromptToSession(ctx: Context, sessionId: string, input: Ses
   }
 
   const message = {
-    id: `msg-${randomUUID()}`,
+    id: messageId,
     role: 'user',
     source: { kind: 'user' },
     content: contentBlocks,
   }
 
-  if (input.mode === 'steer' && typeof resolvedAgent.steer === 'function') {
-    resolvedAgent.steer(message)
-  } else if (typeof resolvedAgent.followup === 'function') {
-    resolvedAgent.followup(message)
-  } else {
-    throw new Error(`Agent for session '${sessionId}' does not support followup`)
+  const rejectVoiceSubmission = recordVoiceSubmission(sessionId, message.id)
+  try {
+    if (input.mode === 'steer' && typeof resolvedAgent.steer === 'function') {
+      await resolvedAgent.steer(message)
+    } else if (typeof resolvedAgent.followup === 'function') {
+      await resolvedAgent.followup(message)
+    } else {
+      throw new Error(`Agent for session '${sessionId}' does not support followup`)
+    }
+  } catch (error) {
+    rejectVoiceSubmission?.()
+    throw error
   }
 }
 
@@ -495,23 +510,22 @@ async function executePromptAndWait(
   ctx: Context,
   sessionId: string,
   input: SessionPromptInput,
-): Promise<{ content: string; reasoning?: string; toolCalls: any[]; usage?: Record<string, number> }> {
+): Promise<{ content: string; reasoning?: string; toolCalls: any[]; usage?: Record<string, number>; pending?: boolean }> {
   return new Promise(async (resolve, reject) => {
     let content = ''
     let reasoning = ''
     const toolCalls: any[] = []
     let usage: Record<string, number> | undefined
     let completed = false
+    const messageId = `msg-${randomUUID()}`
+    let ownsTurn = false
 
-    const timeout = setTimeout(() => {
-      cleanup()
-      if (!completed) {
-        resolve({ content, reasoning, toolCalls, usage })
-      }
-    }, input.timeoutMs || 180000)
+    let timeout: ReturnType<typeof setTimeout> | undefined
 
     const unsubscribe = ctx.on('session/event', (session: any, event: any) => {
       if (String(session.id) !== sessionId) return
+      if (event.type === 'user/message' && event.data?.id === messageId) ownsTurn = true
+      if (!ownsTurn) return
 
       if (event.type === 'assistant/chunk') {
         const chunk = event.data?.chunk
@@ -542,6 +556,10 @@ async function executePromptAndWait(
       } else if (event.type === 'turn/end') {
         completed = true
         cleanup()
+        if (event.data?.reason?.kind === 'error') {
+          reject(new Error(event.data.reason.error?.message || 'Harness 执行失败'))
+          return
+        }
         resolve({
           content: content.trim(),
           reasoning: reasoning || undefined,
@@ -561,7 +579,13 @@ async function executePromptAndWait(
     }
 
     try {
-      await submitPromptToSession(ctx, sessionId, input)
+      await submitPromptToSession(ctx, sessionId, input, messageId)
+      if (!completed) {
+        timeout = setTimeout(() => {
+          cleanup()
+          resolve({ content, reasoning, toolCalls, usage, pending: true })
+        }, input.timeoutMs ?? 180000)
+      }
     } catch (err) {
       cleanup()
       reject(err)

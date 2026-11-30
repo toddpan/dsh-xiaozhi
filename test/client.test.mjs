@@ -61,7 +61,7 @@ function loadClient() {
   }
   new Function('window', 'require', source)({ __ModuleLoader__: loader }, requireStub)
   assert.ok(registered, 'client.js did not call window.__ModuleLoader__.load')
-  assert.equal(registered.id, 'dsh-xiaozhi', 'the module id must equal the package name')
+  assert.equal(registered.id, 'xiaozhi-dsh', 'the module id must equal the package name')
   const mod = registered.factory(requireStub)
   assert.ok(mod.__test, 'the bundle did not expose __test internals')
   assert.deepEqual(mod.inject, ['slots', 'locale'])
@@ -359,8 +359,10 @@ test('apply registers the section and its dictionaries', { skip }, () => {
   assert.equal(dictionaries[0][0], 'dsh-xiaozhi')
   assert.ok(dictionaries[0][1].zh && dictionaries[0][1].en, 'both locales must be registered')
 
-  assert.deepEqual(injected, ['settings.section'])
-  assert.equal(registered.length, 1, 'exactly one section must be registered')
+  assert.deepEqual(injected, ['settings.section', 'plugins.tab'])
+  assert.equal(registered.length, 2)
+  assert.equal(registered[1][0].name, 'plugins.tab')
+  assert.equal(registered[1][0].id, 'dsh-xiaozhi')
   const options = registered[0][0]
   assert.equal(options.name, 'settings.section')
   assert.equal(options.id, 'dsh-xiaozhi')

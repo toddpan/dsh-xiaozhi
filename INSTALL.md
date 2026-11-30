@@ -1,5 +1,24 @@
 # 安装与验证 / Install and verify
 
+## Desktop 安装
+
+用 Desktop 自带的 `dsh` 启动器运行 `dsh plugin --profile desktop add -w <包路径>`，或在 Desktop 插件管理中安装本包。插件运行在 Desktop 的 Harness Host 里，复用其模型、会话和工作区。
+
+打开 Desktop 左侧「插件 → 小智接入」，点击「添加设备」，粘贴小智控制台的 MCP 接入点并保存。页面会显示每个设备的连接状态。每台电脑可配置多个小智智能体的接入点。需要同时连接多台电脑时，可以为各机使用不同智能体的接入点。单个智能体同时区分多台电脑，还需要验证接入点的并发规则和工具路由。
+
+- **电脑**显示本机和 `ds-harness-remote` 已发现的电脑。Remote 登录后可以刷新在线状态，已发现的电脑离线后仍保留在列表里。语音别名绑定设备 ID，可供小智通过 `dsh_computers` 查询。
+- **最近语音任务**记录由这个插件提交到本机 Harness 的任务。状态来自实际会话事件，可以打开会话核对最终结果。用 `dsh_recent_voice_tasks` 查询当前小智接入点最近的任务。桌面设置页可以查看所有本机接入点的任务。任务列表从安装此版本后开始记录，最多保留 60 条元数据。
+
+### 同一个语音会话
+
+给小智的角色介绍加一条：「用户说跟 Harness 聊天、接着聊或继续上次的话题时，用 `dsh_voice_chat` 的 `say` 发送原话。用户说读上一条回复时用 `last`。工具回复直接念出来，不扩写。」
+
+每个接入点首轮创建一个「小智对话」桌面会话，后面继续用同一个会话。桥接要求模型使用短句，并将语音工具返回的正文限制为两句、最多 90 个字符。慢回复可以稍后用 `last` 单独读取。
+
+在 Desktop profile 的 `cordis.patch.yml` 中可为 `dsh-xiaozhi` 设置 `defaultCwd` 和 `defaultWorkspaceTitle`。前者指向一个已经存在的绝对目录，后者会让新建的语音会话进入该工作区并出现在 Desktop 侧栏。需要只使用小智的出站连接时，使用 `mode: endpoint`、`serverPort: 0` 和 `exposeDshApi: false`。接入地址可在插件设置页填写。
+
+本分支已在 DeepSeek Harness `0.2.2-rc.5` 的 Web profile 上验证。通过小智调用 `dsh_chat` 或 `dsh_say` 时，桥接最多等待约 4 秒的模型回复。任务已提交但仍在运行时，克劳德会收到会话编号，可用 `dsh_session_progress` 和 `dsh_session_history` 查看结果。`dsh_say` 可传 `wait=false`，在提交后立即返回。
+
 本文件只讲「怎么装、怎么确认真的能用、出问题怎么查」。设计说明见 [README.zh.md](./README.zh.md)。
 
 This file covers installing, confirming it actually works, and diagnosing failures.
@@ -72,7 +91,7 @@ dsh --profile "$DSH_PROFILE" --dump-config | grep -A2 xiaozhi
 ```bash
 cd dsh-xiaozhi
 bash scripts/build.sh
-node --test --test-timeout=30000 "test/*.test.mjs"     # 期望：127 个用例全部通过 / 0 fail
+node --test --test-timeout=30000 "test/*.test.mjs"     # 期望：130 个用例全部通过 / 0 fail
 ```
 
 ---

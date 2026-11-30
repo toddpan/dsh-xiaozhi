@@ -27,6 +27,9 @@ export interface AdminApiDeps {
   tools(): unknown
   capabilities(): unknown
   logs(): string[]
+  computers?(): Promise<unknown>
+  setComputerAlias?(id: string, alias: string): Promise<unknown>
+  recentTasks?(): unknown
   /** `body.id` scopes the reconnect to one device; absent reconnects all. */
   reconnect(body?: { id?: string }): Promise<unknown>
   /** `body.id`/`body.url` scope the handshake probe; absent probes every device. */
@@ -168,6 +171,26 @@ export function createAdminRouter(deps: AdminApiDeps): HttpRouter {
       sendJson(res, 200, { ok: true, data: { lines: deps.logs() } })
     }),
   )
+
+  router.get('/computers', guard(false, async (_req, res) => {
+    sendJson(res, 200, { ok: true, data: await deps.computers?.() ?? { computers: [], discovery: 'unavailable' } })
+  }))
+
+  router.patch('/computers/alias', guard(true, async (_req, res, _params, _query, body) => {
+    if (typeof body?.id !== 'string' || typeof body.alias !== 'string' || !deps.setComputerAlias) {
+      sendJson(res, 400, { ok: false, error: '电脑 ID 和别名必须是文本' })
+      return
+    }
+    try {
+      sendJson(res, 200, { ok: true, data: await deps.setComputerAlias(body.id, body.alias) })
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: (error as Error).message })
+    }
+  }))
+
+  router.get('/recent-tasks', guard(false, async (_req, res) => {
+    sendJson(res, 200, { ok: true, data: deps.recentTasks?.() ?? [] })
+  }))
 
   router.post(
     '/reconnect',

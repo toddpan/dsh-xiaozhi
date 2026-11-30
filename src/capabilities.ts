@@ -420,7 +420,7 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
     pathParams: [],
     queryParams: [],
     body: 'passthrough',
-    bodyFields: ['messages', 'model', 'sessionId', 'max_tokens'],
+    bodyFields: ['messages', 'model', 'sessionId', 'max_tokens', 'voiceWaitMs'],
     timeoutMs: 30 * MINUTE,
     summary: 'OpenAI 兼容一次性对话（可复用已有会话）',
   },
@@ -586,6 +586,7 @@ export class CapabilityRuntime {
 
   // ------------------------------------------------------------ id resolution
 
+  private readonly recentSessions = new Map<string, string>()
   private refCache?: {
     at: number
     promise: Promise<{ sessions: { id: string; title: string }[]; workspaces: { id: string; title: string }[] }>
@@ -621,6 +622,7 @@ export class CapabilityRuntime {
 
   private async resolveRef(kind: 'session' | 'workspace', raw: unknown): Promise<unknown> {
     const text = String(raw ?? '').trim()
+    if (kind === 'session' && /^session-[0-9a-f-]{36}$/i.test(text)) return text
     if (text === '') return raw
     let index: { sessions: { id: string; title: string }[]; workspaces: { id: string; title: string }[] }
     try {
@@ -629,6 +631,10 @@ export class CapabilityRuntime {
       return raw
     }
     const rows = kind === 'session' ? index.sessions : index.workspaces
+    if (kind === 'session' && !rows.some(row => row.title === text)) {
+      const aliases = [...this.recentSessions].filter(([, title]) => title === text)
+      if (aliases.length === 1) return aliases[0][0]
+    }
     if (rows.some(row => row.id === text)) return text
     const lowered = text.toLowerCase()
     const matches = rows.filter(
@@ -708,6 +714,16 @@ export class CapabilityRuntime {
           return this.docsInfo()
         case 'docs.openapi':
           return await this.openApiSummary()
+        case 'sessions.create': {
+          const created = await this.dispatchRest(spec, await this.resolveArgs(spec, args), config)
+          this.refCache = undefined
+          const session = created as { sessionId?: string; title?: string }
+          if (session?.sessionId && session.title) {
+            this.recentSessions.set(session.sessionId, session.title)
+            if (this.recentSessions.size > 50) this.recentSessions.delete(this.recentSessions.keys().next().value!)
+          }
+          return created
+        }
         default:
           return await this.dispatchRest(spec, await this.resolveArgs(spec, args), config)
       }
@@ -796,6 +812,7 @@ export class CapabilityRuntime {
       throw new CapabilityError(envelope.error ?? `${spec.id} 执行失败`, spec.id, response.status)
     }
     if (envelope && 'data' in envelope) return envelope.data
+    if (spec.id === 'conversation.chat') return response.json
 
     // Binary / streamed responses (file download, skill body, docs HTML).
     if (spec.id === 'files.download' || spec.id === 'docs.info') return response.text

@@ -133,6 +133,7 @@ export interface OpenAiChatMessage {
 }
 
 export interface OpenAiChatCompletionRequest {
+  voiceWaitMs?: number
   model?: string
   messages: OpenAiChatMessage[]
   stream?: boolean
@@ -154,6 +155,7 @@ export interface WebServiceConfig {
   cors?: boolean
   /** 默认工作空间目录，默认 process.cwd() */
   defaultCwd?: string
+  defaultWorkspaceTitle?: string
   /** 文件上传大小上限（字节），默认 100MB */
   maxUploadBytes?: number
   /** 技能管理：额外自定义技能根目录（root=custom 时使用） */

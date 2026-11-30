@@ -24,6 +24,9 @@ export interface AdminApiDeps {
     tools(): unknown;
     capabilities(): unknown;
     logs(): string[];
+    computers?(): Promise<unknown>;
+    setComputerAlias?(id: string, alias: string): Promise<unknown>;
+    recentTasks?(): unknown;
     /** `body.id` scopes the reconnect to one device; absent reconnects all. */
     reconnect(body?: {
         id?: string;
