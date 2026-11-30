@@ -1,7 +1,7 @@
 {
   "name": "xiaozhi-dsh",
-  "version": "0.3.2",
-  "description": "Expose DeepSeek Harness (DSH) Web capabilities to the Xiaozhi voice assistant over MCP: multi-device capable self-contained DSH bundle that registers DSH as an MCP tool provider on a Xiaozhi MCP endpoint (or as a Xiaozhi-connectable MCP server), plus a DSH Web settings page. · 把小智（Xiaozhi）语音助手接入 DSH：通过 MCP 协议把 DSH Web 的工作区/会话/模型/设置/文件等能力封装成工具供小智语音调用，自带 DSH Web 设置页面。",
+  "version": "0.3.3",
+  "description": "Connect Xiaozhi to DeepSeek Harness Desktop and Web over MCP. Continue one voice conversation per endpoint, with short replies, computer aliases and recent voice tasks. · 小智语音接入，支持固定会话、简短播报、电脑别名和最近语音任务。",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
@@ -69,7 +69,7 @@
   "icon": "./icon.svg",
   "meta": {
     "title": "小智语音接入 / Xiaozhi voice access",
-    "description": "把小智语音助手接入 DSH：DSH 作为 MCP 工具提供方，通过 WebSocket JSON-RPC 暴露工作区/会话/模型/设置/文件等能力供语音调用，并自带 DSH Web 设置页面。 Connect the Xiaozhi voice assistant to DSH as an MCP tool provider, with a DSH Web settings page."
+    "description": "在桌面端和 Web 端通过 MCP 使用小智语音，支持固定会话、简短播报、电脑别名和最近语音任务。 Xiaozhi voice access for DSH Desktop and Web."
   },
   "author": "dsh-xiaozhi contributors",
   "homepage": "https://github.com/toddpan/dsh-xiaozhi#readme",

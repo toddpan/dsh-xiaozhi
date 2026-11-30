@@ -142,10 +142,12 @@ test('overrides round-trip through the plugin home directory', () => {
 
 test('homeDir resolution honours DSH_HOME and the explicit override', () => {
   const previous = process.env.DSH_HOME
-  process.env.DSH_HOME = '/tmp/dsh-home-test'
+  const base = join(tmpdir(), 'dsh-home-test')
+  const explicit = join(tmpdir(), 'explicit')
+  process.env.DSH_HOME = base
   try {
-    assert.equal(resolveHomeDir({}), '/tmp/dsh-home-test/dsh-xiaozhi')
-    assert.equal(resolveHomeDir({ homeDir: '/tmp/explicit' }), '/tmp/explicit')
+    assert.equal(resolveHomeDir({}), join(base, 'dsh-xiaozhi'))
+    assert.equal(resolveHomeDir({ homeDir: explicit }), explicit)
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous

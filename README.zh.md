@@ -1,13 +1,11 @@
 # dsh-xiaozhi · 小智语音接入 DSH
 
-把小智（Xiaozhi）语音助手接入 **DeepSeek Harness（DSH）Web**：DSH 作为 **MCP 工具提供方**，
+把小智（Xiaozhi）语音助手接入 **DeepSeek Harness（DSH）桌面端与 Web 端**。DSH 作为 **MCP 工具提供方**，
 通过 WebSocket 上的 JSON-RPC 2.0 把工作区、会话、模型、设置、文件等能力封装成工具，供小智语音调用。
 
 **中文** · [**English**](./README.md) · [安装与验证](./INSTALL.md) · [工具清单](./docs/TOOLS.md)
 
-> 把小智（Xiaozhi）语音助手接入 DSH Web：DSH 作为 MCP 工具提供方，把 35 个 DSH Web 接口封装成 16 个
-> 语音友好工具，自带 DSH Web 设置页。
-> Connect the Xiaozhi voice assistant to DSH Web as an MCP tool provider — 35 endpoints, 16 voice-friendly tools.
+在桌面端打开「插件 → 小智接入」填写 MCP 接入点。每个接入点都能用 `dsh_voice_chat` 接着同一个专用会话聊，播报回复最多两句、90 个字符。插件页还能查看电脑别名和最近语音任务。见[桌面端安装说明](./INSTALL.md#desktop-安装)。
 
 > 实施前的设计提案（架构 ADR、v2 复核、设置页 UX 走查）归档在 [docs/design/](./docs/design/)，其中与实际交付不一致的地方已逐条注明。
 
@@ -249,7 +247,7 @@ bash scripts/build.sh                     # 需要 DSH 源码 checkout 提供 ts
 node --test --test-timeout=30000 "test/*.test.mjs"
 ```
 
-测试覆盖（**127 个用例**）：
+测试覆盖（**130 个用例**）：
 
 | 文件 | 覆盖内容 |
 | --- | --- |
